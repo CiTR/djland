@@ -845,8 +845,14 @@ app.controller('PlaysheetController', function ($filter, $rootScope, $scope, $in
     if (!this.skipPodcast) {
       this.podcast_status = "Your podcast is being created";
       api.makePodcastAudio(this.podcast).then(
-        (reponse) => {
-          this.podcast_status = "Podcast Audio transfer in progress.";
+        (response) => {
+          // The server only answers once the clip is written, so this is the
+          // real outcome, not "in progress".
+          if (response.data && response.data.audio && response.data.audio.url) {
+            this.podcast_status = "Podcast audio created from the on-air recording.";
+          } else {
+            this.podcast_status = "Could not generate podcast. Playsheet was saved successfully.";
+          }
           this.time_changed = false;
         }
         , (error) => {
