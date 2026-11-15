@@ -37,10 +37,53 @@ class Podcast extends Model
     $this->save();
   }
 
+  // The archiver assembles the whole clip before it sends the first byte: about
+  // 25 seconds per hour of audio (measured Nov 2026: 48 s for 2 h, 73 s for
+  // 3 h). A plain fopen() gives up after PHP's default_socket_timeout, 60 s by
+  // default, so shows over about two hours silently got no audio (issue #280).
+  // Wait as long as the config allows, keep going if the host closes the tab,
+  // and log the reason when it still fails.
+  private function openArchive($archive_url, $timeout)
+  {
+    set_time_limit(0);
+    ignore_user_abort(true);
+    $context = stream_context_create(array('http' => array('timeout' => $timeout)));
+    $started = microtime(true);
+    $handle = @fopen($archive_url, 'r', false, $context);
+    $waited = round(microtime(true) - $started);
+    if (!$handle) {
+      $error = error_get_last();
+      \Log::error("podcast {$this->id}: no response from the archiver after {$waited}s (timeout {$timeout}s): " . ($error ? $error['message'] : 'unknown error'));
+      return false;
+    }
+    \Log::info("podcast {$this->id}: archiver started sending after {$waited}s");
+    return $handle;
+  }
+
+  // Copies the archiver stream to the target file. Returns the byte count, or
+  // false if the stream timed out part way, so a truncated clip is never
+  // published as the episode.
+  private function copyArchive($file_from_archive, $target_file)
+  {
+    $num_bytes = 0;
+    while (!feof($file_from_archive)) {
+      $buffer = fread($file_from_archive, 1024 * 16);
+      if ($buffer === false) break;
+      $num_bytes += fwrite($target_file, $buffer);
+    }
+    $meta = stream_get_meta_data($file_from_archive);
+    if (!empty($meta['timed_out'])) {
+      \Log::error("podcast {$this->id}: the archiver stopped sending after {$num_bytes} bytes");
+      return false;
+    }
+    return $num_bytes;
+  }
+
   private function make_audio()
   {
     require_once(dirname($_SERVER['DOCUMENT_ROOT']) . '/config.php');
     date_default_timezone_set('America/Vancouver');
+    $timeout = isset($djland_archiver_timeout) ? $djland_archiver_timeout : 900;
     //Use the max_podcast_length Configuration Constant
     //Computes with hours * minutes * seconds
     if (($this->duration > $djland_max_podcast_length) || $this->duration < 0) {
@@ -89,41 +132,34 @@ class Podcast extends Model
     $target_url = $url['audio_base'] . '/' . $year . '/' . $file_name;
     
     //Get Audio from Archiver
-    $file_from_archive = fopen($archive_url, 'r');
-
-    //If we obtain a file from archiver
-    if ($file_from_archive) {
-      //Open local file
-      $target_file = fopen($target_file_name, 'wb');
-      $num_bytes = 0;
-
-      //If we open local file
-      if ($target_file) {
-
-        //User a buffer so we don't hit the max memory alloc limit
-        while (!feof($file_from_archive)) {
-          $buffer = fread($file_from_archive, 1024 * 16);  // use a buffer of 16mb bytes
-          $num_bytes += fwrite($target_file, $buffer);
-        }
-
-        //Update the podcast object to reflect changes
-        $this->url = $target_url;
-        $this->length = $num_bytes;
-        $this->iso_date = $iso_date;
-        $this->save();
-        $response['audio'] = array('url' => $target_url, 'size' => $num_bytes, 'archive_url' => $archive_url);
-        //Update XML to reflect new podcast creation
-        $response['xml'] = $this->show->make_show_xml();
-      }
+    $file_from_archive = $this->openArchive($archive_url, $timeout);
+    if (!$file_from_archive) {
+      return array('error' => 'Could not get the on-air recording from the archiver. Save the playsheet again to retry.');
     }
-    while (is_resource($file_from_archive)) {
-      //Handle still open
+    $target_file = fopen($target_file_name, 'wb');
+    if (!$target_file) {
       fclose($file_from_archive);
+      \Log::error("podcast {$this->id}: could not write {$target_file_name}");
+      return array('error' => 'Could not write the podcast audio file on the server.');
     }
-    while (is_resource($target_file)) {
-      //Handle still open
-      fclose($target_file);
+    $num_bytes = $this->copyArchive($file_from_archive, $target_file);
+    fclose($target_file);
+    fclose($file_from_archive);
+    if ($num_bytes === false) {
+      @unlink($target_file_name);
+      return array('error' => 'The archiver stopped sending part way through. Save the playsheet again to retry.');
     }
+
+    //Update the podcast object to reflect changes
+    $this->url = $target_url;
+    $this->length = $num_bytes;
+    $this->iso_date = $iso_date;
+    $this->save();
+    \Log::info("podcast {$this->id}: wrote {$num_bytes} bytes to {$target_file_name}");
+    $response = array();
+    $response['audio'] = array('url' => $target_url, 'size' => $num_bytes, 'archive_url' => $archive_url);
+    //Update XML to reflect new podcast creation
+    $response['xml'] = $this->show->make_show_xml();
     return $response;
   }
 
@@ -131,6 +167,7 @@ class Podcast extends Model
   {
     require_once(dirname($_SERVER['DOCUMENT_ROOT']) . '/config.php');
     date_default_timezone_set('America/Vancouver');
+    $timeout = isset($djland_archiver_timeout) ? $djland_archiver_timeout : 900;
 
     if (($this->duration > $djland_max_podcast_length) || $this->duration < 0) {
       return "Duration Wrong";
@@ -169,39 +206,30 @@ class Podcast extends Model
     if (!file_exists($target_file_name)) fopen($target_file_name, 'w');
 
     //Get Audio from Archiver
-    $file_from_archive = fopen($archive_url, 'r');
-
-    //If we obtain a file from archiver
-    if ($file_from_archive) {
-      //Open local file
-      $target_file = fopen($target_file_name, 'wb');
-      $num_bytes = 0;
-
-      //If we open local file
-      if ($target_file) {
-        //User a buffer so we don't hit the max memory alloc limit
-        while (!feof($file_from_archive)) {
-          $buffer = fread($file_from_archive, 1024 * 16);  // use a buffer of 16mb bytes
-          $num_bytes += fwrite($target_file, $buffer);
-        }
-
-        $this->length = $num_bytes;
-        $this->save();
-        $response['audio'] = array('url' => $this->url, 'size' => $num_bytes);
-        //Update XML to reflect new podcast data (Duration,filesize)
-        $response['xml'] = $this->show->make_show_xml();
-        while (is_resource($target_file)) {
-          //Handle still open
-          fclose($target_file);
-        }
-      }
-      while (is_resource($file_from_archive)) {
-        //Archive file handle still open
-        fclose($file_from_archive);
-      }
+    $file_from_archive = $this->openArchive($archive_url, $timeout);
+    if (!$file_from_archive) {
+      return array('error' => 'Could not get the on-air recording from the archiver. Try again in a few minutes.');
+    }
+    $target_file = fopen($target_file_name, 'wb');
+    if (!$target_file) {
+      fclose($file_from_archive);
+      \Log::error("podcast {$this->id}: could not write {$target_file_name}");
+      return array('error' => 'Could not write the podcast audio file on the server.');
+    }
+    $num_bytes = $this->copyArchive($file_from_archive, $target_file);
+    fclose($target_file);
+    fclose($file_from_archive);
+    if ($num_bytes === false) {
+      return array('error' => 'The archiver stopped sending part way through. Try again in a few minutes.');
     }
 
-
+    $this->length = $num_bytes;
+    $this->save();
+    \Log::info("podcast {$this->id}: rewrote {$num_bytes} bytes to {$target_file_name}");
+    $response = array();
+    $response['audio'] = array('url' => $this->url, 'size' => $num_bytes);
+    //Update XML to reflect new podcast data (Duration,filesize)
+    $response['xml'] = $this->show->make_show_xml();
     return $response;
   }
 }

@@ -99,6 +99,9 @@ if($enabled['podcast_tools']){
 
 	$url['archiver_tool'] = 'https://archive.citr.ca';
 	$url['archiver_request'] = $url['archiver_tool'] . '/py-test/arch/download?archive=%2Fmnt%2Faudio_stor%2Flog';
+	//How long to wait for the archiver to start sending a clip, in seconds. It
+	//assembles the whole clip first, at roughly 25 seconds per hour of audio.
+	$djland_archiver_timeout = 900;
 
 	//Podcast local_dev paths - do not use trailing slashes (ie. we want /audio vs. /audio/)
 	if($testing_environment==true){

@@ -4,6 +4,23 @@ use App\Podcast as Podcast;
 use App\Upload as Upload;
 use App\Show as Show;
 
+// make_podcast() and overwrite_podcast() return an array with an 'error' key
+// when the audio could not be made, or a bare string for a bad duration. Send
+// both as error responses, so the playsheet page stops reporting success for
+// audio that was never made.
+if (!function_exists('djland_podcast_audio_response')) {
+  function djland_podcast_audio_response($result)
+  {
+    if (is_array($result) && isset($result['error'])) {
+      return Response::json(array('message' => $result['error']), 502);
+    }
+    if (is_string($result)) {
+      return Response::json(array('message' => $result), 422);
+    }
+    return $result;
+  }
+}
+
 Route::group(array('prefix' => 'podcast'), function () {
   Route::put('/', function () {
     $podcast = Podcast::create((array) Input::get()['podcast']);
@@ -18,7 +35,7 @@ Route::group(array('prefix' => 'podcast'), function () {
     Route::get('/audio', function ($id) {
       $podcast = Podcast::find($id);
       $result = $podcast->make_podcast();
-      return $result;
+      return djland_podcast_audio_response($result);
     });
     Route::post('/audio', function ($id) {
       if (Input::hasFile('audio')) {
@@ -38,7 +55,7 @@ Route::group(array('prefix' => 'podcast'), function () {
             return Response::json('No podcast channel found', 500);
           }
           $result = $podcast->make_podcast();
-          return $result;
+          return djland_podcast_audio_response($result);
         } catch (InvalidArgumentException $iae) {
           return Response::json($iae->getMessage(), 500);
         }
@@ -47,7 +64,7 @@ Route::group(array('prefix' => 'podcast'), function () {
     Route::post('/overwrite', function ($id) {
       $podcast = Podcast::find($id);
       $result = $podcast->overwrite_podcast();
-      return $result;
+      return djland_podcast_audio_response($result);
     });
     Route::group(array('prefix' => 'image'), function ($id) {
       //Gets podcast image
