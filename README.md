@@ -1,24 +1,15 @@
 # DJLAND 2024 notes
 
-## deployment (pre-fullhost migration)
-### setup:
-Add your machine's public SSH key to the moongrok server ~/djland/.ssh/authorized_keys directory.
-In Bitbucket, set yourself up with read/write access to the repo there ( `git@bitbucket.org:CiTR/djland.git` )
+## deployment
 
-Then set up the remotes as such:
-`git remote add origin git@bitbucket.org:CiTR/djland.git`
-`git remote add live djland@djland.citr.ca:~/djland`
+DJLand deploys through GitHub Actions; nothing is pushed to the server by hand.
 
-Use the branch `dev` to work from Bitbucket
-`git checkout dev; git pull origin`
+- A push or merged pull request to `staging` runs "Push DJ Land to Staging", which pulls that branch into `~/stage.djland.citr.ca` on the Fullhost server (stage.djland.citr.ca).
+- A push or merged pull request to `main` runs "Push DJ Land to Prod", which pulls into `~/public_html` (djland.citr.ca).
 
-To deploy, push like so: `git push live`
+Both workflows run `git pull` as the `djland` user over SSH (secret `CPANEL_SSH_KEY_DJLAND`). They don't run `composer install` or database migrations, so a change that needs either must be applied on the server as well. `config.php` and `app/api2/.env` exist only on the server and aren't in the repo.
 
-Then ssh onto the djland server:
-`ssh djland@djland.citr.ca`
-`cd djland`
-`git branch -v` (ensure the branch `master-live`) is checked out, verify the checked out commit is included in dev's commit history
-`git merge dev`
+The Bitbucket and moongrok instructions that used to be here predate the Fullhost migration and no longer apply.
 
 ## dev environment setup
 
