@@ -41,5 +41,27 @@ jobs:
 
       - name: checkout and pull staging in remote
         run: |
-          ssh djland@citr.ca -t 'cd ~/stage.djland.citr.ca; git fetch; git branch -v; git checkout staging; git pull origin staging; git branch -v'
+          ssh djland@citr.ca 'bash -s' <<'EOF'
+          set -euo pipefail
+          cd ~/stage.djland.citr.ca
+          git() { command git -c user.name=webops-github-action -c user.email=webops@citr.ca -c pull.rebase=false "$@"; }
+          echo "Uncommitted changes on the server before deploy:"
+          git status --short
+          git fetch origin
+          git checkout staging
+          stashed=no
+          if ! git diff --quiet || ! git diff --cached --quiet; then
+            git stash push -m "deploy $(date -u +%FT%TZ)"
+            stashed=yes
+          fi
+          git pull origin staging
+          if [ "$stashed" = yes ] && ! git stash pop; then
+            git reset --hard HEAD
+            echo "::error::Edits made directly on the server conflict with staging. staging is deployed; the edits are saved in 'git stash list' on the server."
+            exit 1
+          fi
+          echo "Deployed:"
+          git log -1 --oneline
+          git status --short
+          EOF
 
