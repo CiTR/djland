@@ -41,5 +41,27 @@ jobs:
 
       - name: checkout and pull main in remote
         run: |
-          ssh djland@citr.ca -t 'cd ~/public_html; git fetch; git branch -v; git checkout main; git pull origin main; git branch -v'
+          ssh djland@citr.ca 'bash -s' <<'EOF'
+          set -euo pipefail
+          cd ~/public_html
+          git() { command git -c user.name=webops-github-action -c user.email=webops@citr.ca -c pull.rebase=false "$@"; }
+          echo "Uncommitted changes on the server before deploy:"
+          git status --short
+          git fetch origin
+          git checkout main
+          stashed=no
+          if ! git diff --quiet || ! git diff --cached --quiet; then
+            git stash push -m "deploy $(date -u +%FT%TZ)"
+            stashed=yes
+          fi
+          git pull origin main
+          if [ "$stashed" = yes ] && ! git stash pop; then
+            git reset --hard HEAD
+            echo "::error::Edits made directly on the server conflict with main. main is deployed; the edits are saved in 'git stash list' on the server."
+            exit 1
+          fi
+          echo "Deployed:"
+          git log -1 --oneline
+          git status --short
+          EOF
 

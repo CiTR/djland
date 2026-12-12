@@ -323,6 +323,9 @@ app.controller('PlaysheetController', function ($filter, $rootScope, $scope, $in
           //DISPLAY OLD PLAYSHEETS
           this.existing_playsheets = response.data.sort(
             function (a, b) {
+              if (!a.start_time || !b.start_time) {
+                return 0;
+              }
               var re = new RegExp('-', 'g');
               return new Date(b.start_time.replace(re, '/')) - new Date(a.start_time.replace(re, '/'));
             }
@@ -542,6 +545,9 @@ app.controller('PlaysheetController', function ($filter, $rootScope, $scope, $in
                   //DISPLAY OLD PLAYSHEETS
                   this.existing_playsheets = response.data.sort(
                     function (a, b) {
+                      if (!a.start_time || !b.start_time) {
+                        return 0;
+                      }
                       var re = new RegExp('-', 'g');
                       return new Date(b.start_time.replace(re, '/')) - new Date(a.start_time.replace(re, '/'));
                     }
@@ -612,6 +618,10 @@ app.controller('PlaysheetController', function ($filter, $rootScope, $scope, $in
               (response) => {
                 this.existing_playsheets = response.data.sort(
                   function (a, b) {
+                    
+                    if (!a.start_time || !b.start_time) {
+                      return 0;
+                    }
                     var re = new RegExp('-', 'g');
                     return new Date(b.start_time.replace(re, '/')) - new Date(a.start_time.replace(re, '/'));
                   }
